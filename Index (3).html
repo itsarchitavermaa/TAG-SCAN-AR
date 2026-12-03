@@ -1,0 +1,1896 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ATELIER // AR — 3D Smart Clothing Tag Scanner</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Inter"', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+                        mono: ['"Space Mono"', 'monospace'],
+                    },
+                    colors: {
+                        paper: '#FAFAFA',
+                        ink: '#0F0F0F',
+                        muted: '#71717A',
+                        terracotta: '#D96B43',
+                        sage: '#2D7A5E',
+                        glacier: '#0284C7',
+                        hairline: 'rgba(255, 255, 255, 0.16)',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        :root {
+            --bg-outer: #080808;
+            --bg-shell: #0F0F0F;
+            --studio-bg: radial-gradient(circle at 50% 36%, #282320 0%, #141315 58%, #09090B 100%);
+            --hud-bg: rgba(16, 16, 18, 0.68);
+            --hud-border: rgba(255, 255, 255, 0.16);
+            --hud-text: #FAFAFA;
+            --hud-muted: rgba(255, 255, 255, 0.65);
+            --hud-subtle: rgba(255, 255, 255, 0.12);
+            --accent: #D96B43;
+            --accent-soft: rgba(217, 107, 67, 0.18);
+            --pill-active-bg: #D96B43;
+            --pill-active-text: #FFFFFF;
+            --cta-bg: #D96B43;
+            --cta-text: #FFFFFF;
+            --reticle-color: rgba(217, 107, 67, 0.85);
+            --beam-gradient: linear-gradient(90deg, transparent, #D96B43, #F59E0B, transparent);
+        }
+
+        body.light-mode {
+            --bg-outer: #E7E5E0;
+            --bg-shell: #F6F4EF;
+            --studio-bg: radial-gradient(circle at 50% 36%, #FFFFFF 0%, #F2EFE9 62%, #E5E0D6 100%);
+            --hud-bg: rgba(255, 255, 255, 0.78);
+            --hud-border: rgba(15, 15, 15, 0.12);
+            --hud-text: #141413;
+            --hud-muted: rgba(20, 20, 19, 0.62);
+            --hud-subtle: rgba(15, 15, 15, 0.08);
+            --accent: #C85A32;
+            --accent-soft: rgba(200, 90, 50, 0.14);
+            --pill-active-bg: #C85A32;
+            --pill-active-text: #FFFFFF;
+            --cta-bg: #141413;
+            --cta-text: #FAFAFA;
+            --reticle-color: rgba(200, 90, 50, 0.85);
+            --beam-gradient: linear-gradient(90deg, transparent, #C85A32, #2D7A5E, transparent);
+        }
+
+        * {
+            -webkit-tap-highlight-color: transparent;
+            box-sizing: border-box;
+        }
+
+        body {
+            background-color: var(--bg-outer);
+            color: var(--hud-text);
+            overflow: hidden;
+            user-select: none;
+            font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+            transition: background-color 0.35s ease, color 0.35s ease;
+        }
+
+        /* Minimalist Hairline Scan Line */
+        @keyframes scanLineMinimal {
+            0% { top: 8%; opacity: 0; }
+            20% { opacity: 0.95; }
+            80% { opacity: 0.95; }
+            100% { top: 92%; opacity: 0; }
+        }
+
+        .scan-beam {
+            animation: scanLineMinimal 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+            background: var(--beam-gradient);
+        }
+
+        @keyframes tagFloatMinimal {
+            0%, 100% { transform: translateY(0px) rotate(-0.6deg); }
+            50% { transform: translateY(-5px) rotate(0.6deg); }
+        }
+
+        .tag-sway {
+            animation: tagFloatMinimal 5s ease-in-out infinite;
+        }
+
+        @keyframes fadeUpClean {
+            0% { opacity: 0; transform: translateY(10px); }
+            100% { opacity: 1; transform: translateY(0); }
+        }
+
+        .pop-in {
+            animation: fadeUpClean 0.32s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        /* Adaptive Frosted Minimal Surface */
+        .hud-surface {
+            background: var(--hud-bg);
+            backdrop-filter: blur(18px);
+            -webkit-backdrop-filter: blur(18px);
+            border: 1px solid var(--hud-border);
+            color: var(--hud-text);
+            transition: background 0.35s ease, border-color 0.35s ease, color 0.35s ease;
+        }
+
+        .hud-text { color: var(--hud-text); }
+        .hud-muted { color: var(--hud-muted); }
+        .hud-border-b { border-bottom: 1px solid var(--hud-subtle); }
+        .hud-border-t { border-top: 1px solid var(--hud-subtle); }
+        .hud-border { border: 1px solid var(--hud-border); }
+
+        .studio-canvas-bg {
+            background: var(--studio-bg);
+            transition: background 0.35s ease;
+        }
+
+        .reticle-corner {
+            border-color: var(--reticle-color);
+            transition: border-color 0.35s ease;
+        }
+
+        .btn-accent-active {
+            background-color: var(--pill-active-bg) !important;
+            color: var(--pill-active-text) !important;
+            font-weight: 700;
+            box-shadow: 0 4px 14px rgba(217, 107, 67, 0.32);
+        }
+
+        .btn-primary-cta {
+            background: linear-gradient(135deg, #D96B43 0%, #B8502B 100%);
+            color: #FFFFFF;
+            box-shadow: 0 12px 30px rgba(217, 107, 67, 0.35);
+        }
+
+        #threeCanvas {
+            touch-action: none;
+            cursor: grab;
+        }
+        #threeCanvas:active {
+            cursor: grabbing;
+        }
+
+        @media print {
+            body * { visibility: hidden !important; }
+            #printTagModal, #printTagModal * { visibility: visible !important; }
+            #printTagModal {
+                position: fixed !important;
+                inset: 0 !important;
+                background: #ffffff !important;
+                padding: 16px !important;
+            }
+            .no-print { display: none !important; }
+        }
+    </style>
+</head>
+<body class="h-screen w-screen flex items-center justify-center font-sans antialiased">
+
+    <!-- Mobile-First App Shell -->
+    <main id="appShell" style="background-color: var(--bg-shell);" class="relative w-full h-full sm:w-[420px] sm:h-[860px] sm:max-h-[95vh] sm:rounded-[36px] hud-border overflow-hidden shadow-2xl flex flex-col justify-between transition-colors duration-300">
+
+        <!-- ==========================================
+             LAYER 1: CAMERA / CLEAN STUDIO VIEWPORT
+        =========================================== -->
+        <div id="viewportLayer" class="absolute inset-0 z-0 overflow-hidden studio-canvas-bg">
+            <!-- Subtle Ambient Warm Glow Orbs -->
+            <div class="pointer-events-none absolute -top-20 -left-20 w-72 h-72 rounded-full bg-terracotta/15 blur-3xl"></div>
+            <div class="pointer-events-none absolute bottom-16 -right-16 w-72 h-72 rounded-full bg-sage/15 blur-3xl"></div>
+
+            <!-- Live Rear Camera Video -->
+            <video id="cameraFeed" autoplay playsinline muted class="hidden w-full h-full object-cover"></video>
+
+            <!-- Offscreen CV Canvas & Clean 4-Corner Tracking Overlay -->
+            <canvas id="cvCanvas" class="hidden"></canvas>
+            <canvas id="cvOverlayCanvas" class="hidden absolute inset-0 w-full h-full pointer-events-none z-10"></canvas>
+
+            <!-- Studio Demo Mode: Crisp Physical Woven/Paper Label -->
+            <div id="demoRackLayer" class="w-full h-full relative flex flex-col items-center justify-center transition-opacity duration-500">
+                <!-- Minimalist White Woven Clothing Tag with Editorial Accent Stripe -->
+                <div id="physicalHangTag" data-action="trigger-scan" class="tag-sway cursor-pointer relative w-48 bg-white text-ink p-4 rounded-xl border border-neutral-200/80 shadow-[0_24px_60px_rgba(0,0,0,0.32)] transition-all duration-500 overflow-hidden">
+                    <!-- Top Terracotta Accent Bar -->
+                    <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-terracotta via-amber-500 to-sage"></div>
+
+                    <!-- Minimal Stitch Line & Eyelet -->
+                    <div class="flex items-center justify-between mb-3 pt-1">
+                        <span class="w-2.5 h-2.5 rounded-full bg-terracotta"></span>
+                        <span class="font-mono text-[9px] tracking-[0.2em] text-terracotta font-bold uppercase">TAG // AR</span>
+                    </div>
+                    
+                    <div class="border-t border-b border-neutral-200 py-2.5 mb-3">
+                        <div class="flex items-baseline justify-between">
+                            <span class="font-semibold text-xs tracking-tight text-ink">ATELIER</span>
+                            <span id="tagSkuBadge" class="font-mono text-[10px] font-bold text-terracotta">#ATL-101</span>
+                        </div>
+                        <p id="tagTitlePreview" class="font-medium text-[13px] tracking-tight text-ink leading-snug mt-1">Organic Cotton Overshirt</p>
+                        <p id="tagSubtitlePreview" class="font-mono text-[10px] text-sage font-medium mt-1">240 GSM • Relaxed Boxy</p>
+                    </div>
+
+                    <!-- Minimalist High-Contrast Marker Grid -->
+                    <div class="flex items-center justify-between">
+                        <div class="grid grid-cols-3 gap-[3px] w-7 h-7 p-1 bg-ink rounded">
+                            <span class="bg-white"></span>
+                            <span class="bg-transparent"></span>
+                            <span class="bg-terracotta"></span>
+                            <span class="bg-transparent"></span>
+                            <span class="bg-white"></span>
+                            <span class="bg-white"></span>
+                            <span class="bg-sage"></span>
+                            <span class="bg-white"></span>
+                            <span class="bg-transparent"></span>
+                        </div>
+                        <span class="font-mono text-[10px] tracking-wider uppercase text-terracotta font-bold">TAP TO SCAN →</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ==========================================
+             LAYER 2: THREE.JS 3D AR CANVAS OVERLAY
+        =========================================== -->
+        <div id="threeCanvasWrapper" class="hidden absolute inset-0 z-10 pointer-events-auto">
+            <canvas id="threeCanvas" class="w-full h-full block"></canvas>
+
+            <!-- Editorial Top AR Callout Caption -->
+            <div id="ar3dCalloutBadge" class="pointer-events-none absolute top-[12.5%] left-5 right-5 flex flex-col items-center text-center z-20">
+                <div class="hud-surface px-4 py-1.5 rounded-full flex items-center gap-1.5">
+                    <span class="w-1.5 h-1.5 rounded-full bg-terracotta"></span>
+                    <span id="calloutKicker" class="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-terracotta">MATERIAL ORIGIN</span>
+                </div>
+                <p id="calloutHeadline" class="mt-2 font-semibold text-sm sm:text-[15px] tracking-tight hud-text drop-shadow-[0_1px_8px_rgba(0,0,0,0.25)]">
+                    Made from 100% Organic Cotton • 240 GSM
+                </p>
+                <p id="calloutSubtext" class="text-[11px] hud-muted mt-0.5">
+                    98% Breathability • Unbleached Long-Staple Boll
+                </p>
+            </div>
+
+            <!-- CLEAN WASH CARE HUD (Visible on Care Tab) -->
+            <div id="washCareVisualHUD" class="hidden pointer-events-none absolute top-[25%] left-5 right-5 z-20 flex items-start justify-between">
+                <!-- Minimal Temperature Readout -->
+                <div class="hud-surface px-3.5 py-2.5 rounded-2xl">
+                    <span id="hudTempTag" class="font-mono text-[9px] uppercase tracking-[0.16em] hud-muted block">TEMP</span>
+                    <span id="hudTempBig" class="font-mono text-2xl font-bold hud-text tracking-tight block mt-0.5">30°C</span>
+                    <span id="hudTempSub" class="font-mono text-[9px] text-sky-500 font-bold uppercase tracking-wider">COLD CYCLE</span>
+                </div>
+
+                <!-- Minimal Hairline Care Specs -->
+                <div class="hud-surface px-3 py-2.5 rounded-2xl text-right space-y-1 font-mono text-[10px] hud-text">
+                    <div class="text-rose-500 font-bold">NO BLEACH</div>
+                    <div class="hud-border-b"></div>
+                    <div class="text-sage font-bold">DRY FLAT</div>
+                    <div class="hud-border-b"></div>
+                    <div class="text-amber-500 font-bold">IRON ≤110°C</div>
+                </div>
+            </div>
+
+            <!-- CLEAN FIT & SILHOUETTE HUD (Visible on Fit Tab) -->
+            <div id="fitVisualHUD" class="hidden pointer-events-none absolute top-[25%] left-5 right-5 z-20 flex items-start justify-between">
+                <div class="hud-surface px-3.5 py-2.5 rounded-2xl max-w-[165px]">
+                    <span class="font-mono text-[9px] uppercase tracking-[0.16em] text-terracotta font-bold block">SILHOUETTE</span>
+                    <p id="hudFitName" class="font-semibold text-xs hud-text tracking-tight mt-0.5">Relaxed Boxy Overshirt</p>
+                    <div class="mt-2 pt-1.5 hud-border-t space-y-0.5 font-mono text-[9px] hud-muted">
+                        <div class="flex justify-between gap-2"><span>SHOULDER</span><span id="hudFitShoulder" class="hud-text font-bold">DROP +2.5"</span></div>
+                        <div class="flex justify-between gap-2"><span>CHEST</span><span id="hudFitChest" class="hud-text font-bold">BOXY +4.0"</span></div>
+                        <div class="flex justify-between gap-2"><span>HEM</span><span id="hudFitHem" class="hud-text font-bold">STRAIGHT</span></div>
+                    </div>
+                </div>
+
+                <div class="hud-surface px-3 py-2.5 rounded-2xl text-right">
+                    <span class="font-mono text-[9px] uppercase tracking-[0.16em] hud-muted block">FIT SPEC</span>
+                    <p id="hudModelSpec" class="font-mono text-[11px] font-bold hud-text mt-0.5">6'1" • SIZE L</p>
+                    <span id="hudShrinkSpec" class="font-mono text-[9px] text-sage font-bold block mt-1">0% PRE-SHRUNK</span>
+                </div>
+            </div>
+
+            <!-- Subtle Gesture Hint -->
+            <div class="pointer-events-none absolute top-[57%] left-1/2 -translate-x-1/2 font-mono text-[9px] uppercase tracking-[0.2em] hud-muted">
+                360° DRAG TO ROTATE
+            </div>
+        </div>
+
+        <!-- ==========================================
+             LAYER 3: MINIMALIST TOP BAR (WITH THEME, PRINT & SOUND TOGGLES)
+        =========================================== -->
+        <header class="relative z-30 pt-5 px-4 flex items-center justify-between gap-1.5">
+            <div class="flex items-center gap-1.5">
+                <div class="hud-surface px-3 py-1.5 rounded-full flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-terracotta"></span>
+                    <span class="font-semibold text-xs tracking-[0.12em] hud-text uppercase">ATELIER</span>
+                    <span class="font-mono text-[10px] text-terracotta font-bold">AR</span>
+                </div>
+                <button type="button" data-action="open-print-modal" title="Printable QR Tags" class="hud-surface w-8 h-8 rounded-full flex items-center justify-center hud-text hover:opacity-80 active:scale-95 transition">
+                    <svg class="w-3.5 h-3.5 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/></svg>
+                </button>
+                <button type="button" id="btnToggleTheme" data-action="toggle-theme" title="Toggle Light / Dark Mode" class="hud-surface w-8 h-8 rounded-full flex items-center justify-center hud-text hover:opacity-80 active:scale-95 transition">
+                    <!-- Sun icon (shown in Dark Mode to switch to Light) -->
+                    <svg id="iconThemeSun" class="w-3.5 h-3.5 pointer-events-none text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+                    <!-- Moon icon (shown in Light Mode to switch to Dark) -->
+                    <svg id="iconThemeMoon" class="hidden w-3.5 h-3.5 pointer-events-none text-ink" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/></svg>
+                </button>
+                <button type="button" id="btnToggleSound" data-action="toggle-sound" title="Toggle Sound & Voice" class="hud-surface w-8 h-8 rounded-full flex items-center justify-center hud-text hover:opacity-80 active:scale-95 transition">
+                    <svg id="iconSoundOn" class="w-3.5 h-3.5 pointer-events-none text-sage" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z"/></svg>
+                    <svg id="iconSoundOff" class="hidden w-3.5 h-3.5 pointer-events-none opacity-45" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15zM17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2"/></svg>
+                </button>
+            </div>
+
+            <!-- Clean Segmented Toggle -->
+            <div class="hud-surface p-0.5 rounded-full flex items-center text-[11px] font-medium shrink-0">
+                <button type="button" id="btnDemoMode" data-action="set-mode" data-mode="demo" class="px-2.5 py-1 rounded-full btn-accent-active transition-all">
+                    Studio
+                </button>
+                <button type="button" id="btnLiveCam" data-action="set-mode" data-mode="camera" class="px-2.5 py-1 rounded-full hud-muted hover:opacity-100 transition-all">
+                    Live Cam
+                </button>
+            </div>
+        </header>
+
+        <!-- Minimal Status Pill -->
+        <div id="statusToast" class="relative z-40 mx-5 mt-2.5 px-3.5 py-2 rounded-full hud-surface text-[11px] hud-text flex items-center justify-between hidden">
+            <span id="statusToastMsg">Initializing AR optics...</span>
+            <button type="button" data-action="hide-toast" class="hud-muted hover:opacity-100 ml-2">✕</button>
+        </div>
+
+        <!-- ==========================================
+             LAYER 4: ULTRA-THIN VIEWFINDER RETICLE
+        =========================================== -->
+        <div id="scannerReticleOverlay" class="relative z-20 flex-1 flex flex-col items-center justify-center px-8 pointer-events-none">
+            <div id="reticleBox" class="relative w-60 h-64 transition-all duration-500">
+                <!-- Hairline Viewfinder Brackets -->
+                <div class="reticle-corner absolute top-0 left-0 w-5 h-5 border-t-2 border-l-2"></div>
+                <div class="reticle-corner absolute top-0 right-0 w-5 h-5 border-t-2 border-r-2"></div>
+                <div class="reticle-corner absolute bottom-0 left-0 w-5 h-5 border-b-2 border-l-2"></div>
+                <div class="reticle-corner absolute bottom-0 right-0 w-5 h-5 border-b-2 border-r-2"></div>
+                <div id="scanBeam" class="scan-beam absolute left-3 right-3 h-[2px] rounded-full"></div>
+            </div>
+
+            <p id="scanPromptText" class="mt-5 font-mono text-[10px] uppercase tracking-[0.18em] hud-muted text-center">
+                Align clothing tag inside frame
+            </p>
+
+            <!-- Live CV Auto-Track Pill -->
+            <button type="button" id="autoTrackToggleBtn" data-action="toggle-autotrack" class="hidden pointer-events-auto mt-3 hud-surface px-3.5 py-1.5 rounded-full flex items-center gap-2 text-[10px] font-mono tracking-wider text-sage font-bold">
+                <span id="autoTrackDot" class="w-1.5 h-1.5 rounded-full bg-sage animate-pulse"></span>
+                <span id="autoTrackLabel">AUTO-TRACK: SEARCHING</span>
+            </button>
+        </div>
+
+        <!-- ==========================================
+             LAYER 5: CLEAN EDITORIAL BOTTOM SHEET (POST-SCAN)
+        =========================================== -->
+        <section id="arBottomDeck" class="hidden relative z-30 px-5 pb-6 flex flex-col gap-2 pop-in">
+            
+            <!-- Minimalist Wash Care Sub-Bar -->
+            <div id="washCareSubDock" class="hidden hud-surface p-1 rounded-full grid grid-cols-4 gap-1 font-mono text-[10px]">
+                <button type="button" data-action="select-wash" data-wash="machine" id="careObj-machine" class="care-obj-btn py-1.5 px-2 rounded-full btn-accent-active transition text-center">
+                    30°C
+                </button>
+                <button type="button" data-action="select-wash" data-wash="droplet" id="careObj-droplet" class="care-obj-btn py-1.5 px-2 rounded-full hud-muted hover:opacity-100 transition text-center">
+                    RINSE
+                </button>
+                <button type="button" data-action="select-wash" data-wash="rack" id="careObj-rack" class="care-obj-btn py-1.5 px-2 rounded-full hud-muted hover:opacity-100 transition text-center">
+                    DRY
+                </button>
+                <button type="button" data-action="select-wash" data-wash="iron" id="careObj-iron" class="care-obj-btn py-1.5 px-2 rounded-full hud-muted hover:opacity-100 transition text-center">
+                    IRON
+                </button>
+            </div>
+
+            <!-- Sleek Garment Info Dock -->
+            <div class="hud-surface rounded-3xl p-4">
+                <div class="flex items-center justify-between gap-3 pb-3 hud-border-b">
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-2 font-mono text-[10px]">
+                            <span id="deckSkuBadge" class="text-terracotta font-bold">#ATL-101</span>
+                            <span class="hud-muted">•</span>
+                            <span id="deckTraceBadge" class="text-sage font-bold truncate">3D LOCKED</span>
+                        </div>
+                        <h2 id="deckTitle" class="font-semibold text-base tracking-tight hud-text truncate mt-0.5">Organic Cotton Overshirt</h2>
+                    </div>
+
+                    <button type="button" data-action="reset-scanner" class="shrink-0 px-3 py-1.5 rounded-full hud-border hover:bg-terracotta/10 font-mono text-[10px] uppercase tracking-wider hud-text active:scale-95 transition">
+                        Rescan
+                    </button>
+                </div>
+
+                <!-- Clean Colored Pill Navigation -->
+                <div class="grid grid-cols-4 gap-1 my-3 font-mono text-[10px] uppercase tracking-wider">
+                    <button type="button" data-action="switch-tab" data-tab="fabric" id="arTab-fabric" class="py-1.5 rounded-full btn-accent-active transition-all text-center">
+                        Fabric
+                    </button>
+                    <button type="button" data-action="switch-tab" data-tab="care" id="arTab-care" class="py-1.5 rounded-full hud-muted hover:opacity-100 transition-all text-center">
+                        Care
+                    </button>
+                    <button type="button" data-action="switch-tab" data-tab="fit" id="arTab-fit" class="py-1.5 rounded-full hud-muted hover:opacity-100 transition-all text-center">
+                        Fit
+                    </button>
+                    <button type="button" data-action="switch-tab" data-tab="origin" id="arTab-origin" class="py-1.5 rounded-full hud-muted hover:opacity-100 transition-all text-center">
+                        Origin
+                    </button>
+                </div>
+
+                <!-- Single-Line Spec Readout -->
+                <div id="deckDetailStrip" class="pt-2.5 hud-border-t text-xs hud-text flex items-center justify-between gap-2">
+                    <!-- Injected via JS -->
+                </div>
+            </div>
+        </section>
+
+        <!-- ==========================================
+             LAYER 6: CLEAN PRE-SCAN CTA
+        =========================================== -->
+        <footer id="scannerControls" class="relative z-30 px-5 pb-7 pt-1">
+            <button type="button" data-action="trigger-scan" class="btn-primary-cta w-full py-3.5 rounded-full font-semibold text-xs uppercase tracking-[0.16em] hover:opacity-95 active:scale-[0.98] transition-all flex items-center justify-center gap-2">
+                <span>Scan Clothing Tag</span>
+                <span class="font-mono text-sm">→</span>
+            </button>
+        </footer>
+
+        <!-- ==========================================
+             MODAL: PRINTABLE / SCANNABLE MULTI-TAG SHEET
+        =========================================== -->
+        <div id="printTagModal" class="hidden absolute inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-5 overflow-y-auto">
+            <div class="hud-surface rounded-3xl p-5 w-full max-w-md pop-in my-auto max-h-[92vh] flex flex-col">
+                <div class="flex items-center justify-between mb-2 no-print">
+                    <div>
+                        <span class="font-mono text-[10px] uppercase tracking-[0.18em] text-terracotta font-bold block">AR MARKERS</span>
+                        <h3 class="font-semibold text-lg tracking-tight hud-text">Scannable Garment Tags</h3>
+                    </div>
+                    <button type="button" data-action="close-print-modal" class="w-8 h-8 rounded-full hud-border flex items-center justify-center text-xs hud-text hover:opacity-75">✕</button>
+                </div>
+                <p class="text-xs hud-muted mb-4 no-print leading-relaxed">
+                    Open on a second screen or print this sheet, then switch to <strong>Live Cam</strong> on your phone to auto-track and spawn 3D garment layers.
+                </p>
+
+                <div id="printableTagGrid" class="space-y-2.5 overflow-y-auto pr-1 flex-1">
+                    <!-- Populated dynamically -->
+                </div>
+
+                <div class="grid grid-cols-2 gap-2.5 mt-4 pt-3 hud-border-t no-print">
+                    <button type="button" data-action="print-sheet" class="py-2.5 px-3 rounded-full hud-border hover:opacity-80 hud-text font-mono text-[10px] uppercase tracking-wider">
+                        Print Sheet
+                    </button>
+                    <button type="button" data-action="close-print-modal" class="py-2.5 px-3 rounded-full btn-primary-cta font-mono text-[10px] font-bold uppercase tracking-wider">
+                        Done
+                    </button>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <script>
+        /**
+         * ============================================================================
+         * 1. GARMENT & 3D AR METADATA CATALOG
+         * ============================================================================
+         */
+        const GARMENTS = [
+            {
+                id: 'cotton-overshirt',
+                sku: '#ATL-101',
+                qrPayload: 'ATELIER:ATL-101',
+                shortName: 'Cotton Overshirt',
+                title: 'Organic Cotton Overshirt',
+                tagSpec: '240 GSM • Relaxed Boxy',
+                fabric3D: {
+                    type: 'cotton',
+                    kicker: 'MATERIAL ORIGIN',
+                    headline: 'Made from 100% Organic Cotton • 240 GSM',
+                    subtext: '98% Breathability • Unbleached Long-Staple Boll',
+                    stripLeft: '100% Rain-Fed Organic Cotton',
+                    stripRight: '240 GSM Twill'
+                },
+                fit3D: {
+                    fitName: 'Relaxed Boxy Overshirt',
+                    kicker: 'SILHOUETTE & PROPORTION',
+                    headline: 'Relaxed Boxy Overshirt • Drop Shoulder',
+                    subtext: 'Wide Chest Drape (+4") • Straight Cropped Hem',
+                    shoulder: 'DROP +2.5"',
+                    chest: 'BOXY +4.0"',
+                    hem: 'STRAIGHT',
+                    modelSpec: '6\'1" • SIZE L',
+                    shrinkSpec: '0% PRE-SHRUNK',
+                    stripLeft: 'Relaxed Boxy Overshirt (True to Size)',
+                    stripRight: 'Drop Shoulder'
+                },
+                origin3D: {
+                    kicker: 'SUPPLY CHAIN TRACE',
+                    headline: '2,400L Water Saved • Zero Synthetic Dyes',
+                    subtext: 'Kutch Organic Farm → Ludhiana Solar Mill',
+                    stripLeft: '2.9 kg CO₂e (-45% vs standard)',
+                    stripRight: 'GOTS Certified'
+                }
+            },
+            {
+                id: 'selvedge-denim',
+                sku: '#ATL-204',
+                qrPayload: 'ATELIER:ATL-204',
+                shortName: 'Selvedge Denim',
+                title: 'Raw Selvedge Denim Jacket',
+                tagSpec: '14 OZ • Boxy Trucker',
+                fabric3D: {
+                    type: 'denim',
+                    kicker: 'YARN ARCHITECTURE',
+                    headline: '14 oz Japanese Selvedge Denim • 100% Cotton',
+                    subtext: '3x1 Right-Hand Shuttle Twill • Natural Indigo',
+                    stripLeft: '12-Dip Rope-Dyed Natural Indigo',
+                    stripRight: '14 oz Loomstate'
+                },
+                fit3D: {
+                    fitName: 'Boxy Workwear Trucker',
+                    kicker: 'SILHOUETTE & PROPORTION',
+                    headline: 'Boxy Cropped Trucker • Structured Drape',
+                    subtext: 'Pleated Front Placket • Waist Cinch',
+                    shoulder: 'RELAXED +1.5"',
+                    chest: 'BOXY +3.0"',
+                    hem: 'CROPPED',
+                    modelSpec: '6\'0" • SIZE L',
+                    shrinkSpec: 'SANFORIZED',
+                    stripLeft: 'Boxy Cropped Workwear Silhouette',
+                    stripRight: '14oz Rigid'
+                },
+                origin3D: {
+                    kicker: 'SUPPLY CHAIN TRACE',
+                    headline: '3,850L Water Saved • Recycled Brass Rivets',
+                    subtext: 'Okayama Shuttle Loom → Ahmedabad Indigo Vat',
+                    stripLeft: '100% Recycled Solid Brass',
+                    stripRight: 'Selvedge ID'
+                }
+            },
+            {
+                id: 'merino-sweater',
+                sku: '#ATL-309',
+                qrPayload: 'ATELIER:ATL-309',
+                shortName: 'Merino Sweater',
+                title: 'Merino Wool Knit Sweater',
+                tagSpec: '19.5 Micron • Drop-Shoulder',
+                fabric3D: {
+                    type: 'merino',
+                    kicker: 'FIBER MICRO-STRUCTURE',
+                    headline: '100% Extra-Fine Merino Wool • 19.5 Micron',
+                    subtext: 'Thermo-Regulating • Zero-Itch Worsted Yarn',
+                    stripLeft: '12GG Fully-Fashioned Knit',
+                    stripRight: '19.5 Micron'
+                },
+                fit3D: {
+                    fitName: 'Relaxed Drop-Shoulder Knit',
+                    kicker: 'SILHOUETTE & PROPORTION',
+                    headline: 'Relaxed Drape Knit • Ribbed Cuffs & Hem',
+                    subtext: 'Saddle Shoulder Seam • Fluid Drape',
+                    shoulder: 'DROP +2.0"',
+                    chest: 'RELAXED +3.5"',
+                    hem: '2x2 RIBBED',
+                    modelSpec: '5\'11" • SIZE M',
+                    shrinkSpec: 'ANTI-FELT',
+                    stripLeft: 'Relaxed Drop-Shoulder Drape',
+                    stripRight: '12GG Knit'
+                },
+                origin3D: {
+                    kicker: 'SUPPLY CHAIN TRACE',
+                    headline: '100% Biodegradable • Mulesing-Free ZQ Wool',
+                    subtext: 'Otago Regenerative Pasture → Ludhiana 3D Knit',
+                    stripLeft: 'Zero-Offcut 3D Knitting',
+                    stripRight: 'ZQ Ethical'
+                }
+            }
+        ];
+
+        const WASH_CARE_OBJECTS = {
+            machine: {
+                kicker: 'LAUNDRY PROTOCOL',
+                headline: '30°C Gentle Cold Wash • Inside Out',
+                subtext: '600 RPM Low Spin • Protects Organic Cotton Fibers',
+                tempTag: 'TEMP',
+                tempBig: '30°C',
+                tempSub: 'COLD CYCLE',
+                stripLeft: '30°C Cold Machine Wash (Inside Out)',
+                stripRight: '600 RPM Max'
+            },
+            droplet: {
+                kicker: 'THERMAL WATER CARE',
+                headline: 'Cold Water Rinse Only • Max 30°C',
+                subtext: 'Prevents thermal shrinkage & locks botanical dyes',
+                tempTag: 'WATER',
+                tempBig: '≤30°C',
+                tempSub: 'COLD RINSE',
+                stripLeft: 'Cold Water 20°C–30°C • Zero Hot Water',
+                stripRight: '0% Shrinkage'
+            },
+            rack: {
+                kicker: 'DRYING PROTOCOL',
+                headline: 'Dry Flat in Shade • No Tumble Dry',
+                subtext: 'Reshape boxy silhouette while damp away from sun',
+                tempTag: 'DRYING',
+                tempBig: 'FLAT',
+                tempSub: 'AIR DRY',
+                stripLeft: 'Horizontal Flat Dry • Do Not Tumble Dry',
+                stripRight: 'No Dryer'
+            },
+            iron: {
+                kicker: 'STEAM & PRESS CARE',
+                headline: 'Low Heat Steam Iron • Max 110°C',
+                subtext: 'Press on reverse side or use vertical steam',
+                tempTag: 'IRON',
+                tempBig: '110°C',
+                tempSub: 'LOW STEAM',
+                stripLeft: 'Low Heat Iron Max 110°C (Reverse Side)',
+                stripRight: '1-Dot Iron'
+            }
+        };
+
+        /**
+         * ============================================================================
+         * 2. APPLICATION STATE & DOM REFERENCES
+         * ============================================================================
+         */
+        let currentIndex = 0;
+        let currentMode = 'demo'; // 'demo' | 'camera'
+        let isLocked = false;
+        let activeTab = 'fabric'; // 'fabric' | 'care' | 'fit' | 'origin'
+        let activeWashObj = 'machine'; // 'machine' | 'droplet' | 'rack' | 'iron'
+        let mediaStream = null;
+        let autoTrackEnabled = true;
+        let cvRafId = null;
+        let lastDetectedTime = 0;
+        let trackedAnchorNDC = { x: 0, y: 0.18 };
+        let targetAnchorNDC = { x: 0, y: 0.18 };
+        let soundEnabled = true;
+        let isLightMode = false;
+        let audioCtx = null;
+
+        function playUIPopSound(type = 'pop') {
+            if (!soundEnabled) return;
+            try {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (!AudioContextClass) return;
+                if (!audioCtx) {
+                    audioCtx = new AudioContextClass();
+                }
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
+
+                const now = audioCtx.currentTime;
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+
+                if (type === 'scan') {
+                    // Dual-tone AR lock chime
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(523.25, now); // C5
+                    osc.frequency.exponentialRampToValueAtTime(783.99, now + 0.12); // G5
+                    gain.gain.setValueAtTime(0.001, now);
+                    gain.gain.exponentialRampToValueAtTime(0.14, now + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+                    osc.start(now);
+                    osc.stop(now + 0.25);
+                } else {
+                    // Soft UI bubble pop
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(420, now);
+                    osc.frequency.exponentialRampToValueAtTime(680, now + 0.065);
+                    gain.gain.setValueAtTime(0.001, now);
+                    gain.gain.exponentialRampToValueAtTime(0.11, now + 0.012);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+                    osc.start(now);
+                    osc.stop(now + 0.085);
+                }
+            } catch (e) {
+                // Ignore Web Audio restriction errors
+            }
+        }
+
+        function toggleTheme() {
+            isLightMode = !isLightMode;
+            playUIPopSound('pop');
+            const sunIcon = document.getElementById('iconThemeSun');
+            const moonIcon = document.getElementById('iconThemeMoon');
+
+            if (isLightMode) {
+                document.body.classList.add('light-mode');
+                sunIcon.classList.add('hidden');
+                moonIcon.classList.remove('hidden');
+                showToast('Light Atelier Theme Active');
+            } else {
+                document.body.classList.remove('light-mode');
+                sunIcon.classList.remove('hidden');
+                moonIcon.classList.add('hidden');
+                showToast('Dark Studio Theme Active');
+            }
+        }
+
+        function speakARText(rawText) {
+            if (!soundEnabled || !('speechSynthesis' in window)) return;
+            try {
+                window.speechSynthesis.cancel();
+
+                // Clean symbols so TTS reads "30 degrees Celsius" naturally
+                const spokenText = rawText
+                    .replace(/30°C/g, '30 degrees Celsius')
+                    .replace(/20°C–30°C/g, '20 to 30 degrees Celsius')
+                    .replace(/110°C/g, '110 degrees Celsius')
+                    .replace(/≤/g, 'maximum ')
+                    .replace(/•/g, ', ')
+                    .replace(/CO₂e/g, 'carbon dioxide equivalent');
+
+                const utterance = new SpeechSynthesisUtterance(spokenText);
+                utterance.rate = 1.03;
+                utterance.pitch = 1.02;
+                utterance.volume = 0.95;
+
+                const voices = window.speechSynthesis.getVoices();
+                const preferredVoice = voices.find(v =>
+                    v.lang.startsWith('en') && (v.name.includes('Google') || v.name.includes('Samantha') || v.name.includes('Natural'))
+                ) || voices.find(v => v.lang.startsWith('en'));
+                if (preferredVoice) utterance.voice = preferredVoice;
+
+                window.speechSynthesis.speak(utterance);
+            } catch (e) {
+                // Ignore speech synthesis errors on restricted browsers
+            }
+        }
+
+        function toggleSound() {
+            soundEnabled = !soundEnabled;
+            const onIcon = document.getElementById('iconSoundOn');
+            const offIcon = document.getElementById('iconSoundOff');
+            if (soundEnabled) {
+                onIcon.classList.remove('hidden');
+                offIcon.classList.add('hidden');
+                playUIPopSound('pop');
+                showToast('Sound & Voice Narration ON');
+                if (isLocked) speakCurrentARView();
+            } else {
+                onIcon.classList.add('hidden');
+                offIcon.classList.remove('hidden');
+                if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+                showToast('Sound & Voice Muted');
+            }
+        }
+
+        function speakCurrentARView() {
+            const g = GARMENTS[currentIndex];
+            if (!g) return;
+            if (activeTab === 'fabric') {
+                speakARText(`${g.title}. ${g.fabric3D.headline}`);
+            } else if (activeTab === 'care') {
+                const care = WASH_CARE_OBJECTS[activeWashObj] || WASH_CARE_OBJECTS.machine;
+                speakARText(`${care.headline}. No bleach, dry flat.`);
+            } else if (activeTab === 'fit') {
+                speakARText(`${g.fit3D.headline}`);
+            } else if (activeTab === 'origin') {
+                speakARText(`${g.origin3D.headline}`);
+            }
+        }
+
+        const cameraFeed = document.getElementById('cameraFeed');
+        const cvCanvas = document.getElementById('cvCanvas');
+        const cvCtx = cvCanvas.getContext('2d', { willReadFrequently: true });
+        const cvOverlayCanvas = document.getElementById('cvOverlayCanvas');
+        const cvOverlayCtx = cvOverlayCanvas.getContext('2d');
+        const demoRackLayer = document.getElementById('demoRackLayer');
+        const scannerReticleOverlay = document.getElementById('scannerReticleOverlay');
+        const arBottomDeck = document.getElementById('arBottomDeck');
+        const scannerControls = document.getElementById('scannerControls');
+        const threeCanvasWrapper = document.getElementById('threeCanvasWrapper');
+        const threeCanvas = document.getElementById('threeCanvas');
+
+        /**
+         * ============================================================================
+         * 3. BULLETPROOF EVENT DELEGATION (ENSURES ALL MOBILE CLICKS/TAPS WORK)
+         * ============================================================================
+         */
+        document.addEventListener('click', (e) => {
+            const actionEl = e.target.closest('[data-action]');
+            if (!actionEl) return;
+
+            const action = actionEl.getAttribute('data-action');
+            try {
+                if (action === 'set-mode') {
+                    setScannerMode(actionEl.getAttribute('data-mode'));
+                } else if (action === 'select-garment') {
+                    selectGarment(parseInt(actionEl.getAttribute('data-index'), 10));
+                } else if (action === 'trigger-scan') {
+                    triggerScanLock();
+                } else if (action === 'reset-scanner') {
+                    resetScanner();
+                } else if (action === 'switch-tab') {
+                    switchARTab(actionEl.getAttribute('data-tab'));
+                } else if (action === 'select-wash') {
+                    selectWashObject(actionEl.getAttribute('data-wash'));
+                } else if (action === 'open-print-modal') {
+                    openPrintTagModal();
+                } else if (action === 'close-print-modal') {
+                    closePrintTagModal();
+                } else if (action === 'print-sheet') {
+                    window.print();
+                } else if (action === 'download-tag') {
+                    downloadTagPNG(parseInt(actionEl.getAttribute('data-index'), 10));
+                } else if (action === 'toggle-autotrack') {
+                    toggleAutoTrack();
+                } else if (action === 'toggle-theme') {
+                    toggleTheme();
+                } else if (action === 'toggle-sound') {
+                    toggleSound();
+                } else if (action === 'hide-toast') {
+                    hideToast();
+                }
+            } catch (err) {
+                console.error('Action error:', err);
+                showToast('Action error: ' + err.message);
+            }
+        });
+
+        /**
+         * ============================================================================
+         * 4. THREE.JS 3D SCENE ENGINE (SAFE INITIALIZATION WITH FALLBACK)
+         * ============================================================================
+         */
+        let scene = null, camera = null, renderer = null, arRootGroup = null, activeModelGroup = null;
+        let animClock = null;
+        let isDragging = false;
+        let prevPointer = { x: 0, y: 0 };
+        let userRotation = { x: 0.12, y: 0 };
+        let targetScale = 1;
+        let dynamicParts = {};
+
+        function initThreeJS() {
+            if (typeof THREE === 'undefined') {
+                showToast('3D Engine still loading — HUD cards active.');
+                return false;
+            }
+            if (renderer && scene && camera) return true;
+
+            try {
+                animClock = new THREE.Clock();
+                const container = document.getElementById('appShell');
+                const width = container.clientWidth || 400;
+                const height = container.clientHeight || 800;
+
+                scene = new THREE.Scene();
+                camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
+                camera.position.set(0, 0.1, 5.4);
+
+                renderer = new THREE.WebGLRenderer({
+                    canvas: threeCanvas,
+                    alpha: true,
+                    antialias: true
+                });
+                renderer.setSize(width, height);
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                renderer.outputEncoding = THREE.sRGBEncoding;
+
+                const ambientLight = new THREE.AmbientLight(0xfffaf0, 0.9);
+                scene.add(ambientLight);
+
+                const keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
+                keyLight.position.set(3.5, 5, 4.5);
+                scene.add(keyLight);
+
+                const rimLight = new THREE.DirectionalLight(0xc86d51, 0.65);
+                rimLight.position.set(-4, 2, -3);
+                scene.add(rimLight);
+
+                const fillLight = new THREE.PointLight(0x88b3a0, 0.5, 12);
+                fillLight.position.set(0, -3, 3);
+                scene.add(fillLight);
+
+                arRootGroup = new THREE.Group();
+                arRootGroup.position.set(0, 0.18, 0);
+                scene.add(arRootGroup);
+
+                setupPointerControls();
+                window.addEventListener('resize', onWindowResize);
+                return true;
+            } catch (err) {
+                console.warn('WebGL init fallback:', err);
+                return false;
+            }
+        }
+
+        function onWindowResize() {
+            if (!renderer || !camera) return;
+            const container = document.getElementById('appShell');
+            const width = container.clientWidth || 400;
+            const height = container.clientHeight || 800;
+            camera.aspect = width / height;
+            camera.updateProjectionMatrix();
+            renderer.setSize(width, height);
+        }
+
+        function setupPointerControls() {
+            threeCanvas.addEventListener('pointerdown', (e) => {
+                isDragging = true;
+                prevPointer = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener('pointermove', (e) => {
+                if (!isDragging) return;
+                const dx = e.clientX - prevPointer.x;
+                const dy = e.clientY - prevPointer.y;
+                userRotation.y += dx * 0.012;
+                userRotation.x = Math.max(-0.65, Math.min(0.65, userRotation.x + dy * 0.01));
+                prevPointer = { x: e.clientX, y: e.clientY };
+            });
+
+            window.addEventListener('pointerup', () => {
+                isDragging = false;
+            });
+
+            threeCanvas.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                targetScale = Math.max(0.75, Math.min(1.45, targetScale - e.deltaY * 0.001));
+            }, { passive: false });
+        }
+
+        function spawn3DModel(builderFn) {
+            if (!initThreeJS()) return;
+
+            if (activeModelGroup) {
+                arRootGroup.remove(activeModelGroup);
+            }
+            dynamicParts = {};
+            userRotation = { x: 0.12, y: -0.22 };
+            targetScale = 0.92;
+
+            activeModelGroup = builderFn();
+            activeModelGroup.scale.set(0.01, 0.01, 0.01);
+            arRootGroup.add(activeModelGroup);
+        }
+
+        /**
+         * ============================================================================
+         * 5. PROCEDURAL 3D MODEL BUILDERS (INCLUDING RELAXED BOXY OVERSHIRT 3D MODEL)
+         * ============================================================================
+         */
+        function build3DCottonPlant() {
+            const group = new THREE.Group();
+
+            const stemCurve = new THREE.CatmullRomCurve3([
+                new THREE.Vector3(0, -1.25, 0),
+                new THREE.Vector3(-0.06, -0.6, 0.05),
+                new THREE.Vector3(0.02, 0.05, 0)
+            ]);
+            const stemGeo = new THREE.TubeGeometry(stemCurve, 16, 0.055, 10, false);
+            const stemMat = new THREE.MeshStandardMaterial({ color: 0x5c4332, roughness: 0.85 });
+            group.add(new THREE.Mesh(stemGeo, stemMat));
+
+            const leafGroup = new THREE.Group();
+            const leafShape = new THREE.Shape();
+            leafShape.moveTo(0, 0);
+            leafShape.quadraticCurveTo(0.28, 0.25, 0.55, 0);
+            leafShape.quadraticCurveTo(0.28, -0.25, 0, 0);
+            const leafGeo = new THREE.ShapeGeometry(leafShape);
+            const leafMat = new THREE.MeshStandardMaterial({ color: 0x4a6b5d, roughness: 0.65, side: THREE.DoubleSide });
+
+            const leftLeaf = new THREE.Mesh(leafGeo, leafMat);
+            leftLeaf.position.set(-0.03, -0.65, 0.04);
+            leftLeaf.rotation.set(0.3, 0.2, 2.6);
+            leafGroup.add(leftLeaf);
+
+            const rightLeaf = new THREE.Mesh(leafGeo, leafMat);
+            rightLeaf.position.set(0.02, -0.45, -0.02);
+            rightLeaf.rotation.set(-0.3, -0.2, 0.45);
+            leafGroup.add(rightLeaf);
+
+            group.add(leafGroup);
+            dynamicParts.leaves = leafGroup;
+
+            const bractMat = new THREE.MeshStandardMaterial({ color: 0x6b4c35, roughness: 0.8, side: THREE.DoubleSide });
+            for (let i = 0; i < 4; i++) {
+                const angle = (i * Math.PI) / 2 + 0.3;
+                const bract = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.62, 4), bractMat);
+                bract.position.set(Math.cos(angle) * 0.32, 0.1, Math.sin(angle) * 0.32);
+                bract.rotation.z = -Math.cos(angle) * 0.75;
+                bract.rotation.x = Math.sin(angle) * 0.75;
+                group.add(bract);
+            }
+
+            const cottonMat = new THREE.MeshStandardMaterial({ color: 0xfcfaf5, roughness: 0.92, metalness: 0.02 });
+            const lobeCenters = [
+                [0, 0.48, 0, 0.44],
+                [0.34, 0.34, 0.22, 0.38],
+                [-0.34, 0.34, 0.22, 0.38],
+                [0.24, 0.34, -0.32, 0.38],
+                [-0.24, 0.34, -0.32, 0.38],
+                [0, 0.68, 0.14, 0.33],
+                [0.18, 0.56, -0.18, 0.32],
+                [-0.18, 0.56, -0.16, 0.32]
+            ];
+
+            lobeCenters.forEach(([x, y, z, r]) => {
+                const puffGeo = new THREE.IcosahedronGeometry(r, 3);
+                const pos = puffGeo.attributes.position;
+                for (let k = 0; k < pos.count; k++) {
+                    const vx = pos.getX(k);
+                    const vy = pos.getY(k);
+                    const vz = pos.getZ(k);
+                    const noise = 1 + 0.08 * Math.sin(vx * 9 + vy * 7) * Math.cos(vz * 8);
+                    pos.setXYZ(k, vx * noise, vy * noise, vz * noise);
+                }
+                puffGeo.computeVertexNormals();
+                const puff = new THREE.Mesh(puffGeo, cottonMat);
+                puff.position.set(x, y, z);
+                group.add(puff);
+            });
+
+            const haloRing = new THREE.Mesh(
+                new THREE.TorusGeometry(0.95, 0.008, 8, 64),
+                new THREE.MeshBasicMaterial({ color: 0xf7f4ef, transparent: true, opacity: 0.35 })
+            );
+            haloRing.position.y = 0.35;
+            haloRing.rotation.x = Math.PI / 2.3;
+            group.add(haloRing);
+            dynamicParts.haloRing = haloRing;
+
+            return group;
+        }
+
+        function build3DDenimSpool() {
+            const group = new THREE.Group();
+            const woodMat = new THREE.MeshStandardMaterial({ color: 0x8c6239, roughness: 0.6 });
+            const topFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.09, 32), woodMat);
+            topFlange.position.y = 0.65;
+            group.add(topFlange);
+
+            const botFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.68, 0.09, 32), woodMat);
+            botFlange.position.y = -0.65;
+            group.add(botFlange);
+
+            const indigoMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.78, metalness: 0.08 });
+            group.add(new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.54, 1.22, 32), indigoMat));
+
+            const threadMat = new THREE.MeshStandardMaterial({ color: 0x3b6998, roughness: 0.65 });
+            const selvedgeRedMat = new THREE.MeshStandardMaterial({ color: 0xc86d51, roughness: 0.5 });
+
+            for (let i = -5; i <= 5; i++) {
+                const ring = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.032, 10, 36), i === 0 ? selvedgeRedMat : threadMat);
+                ring.position.y = i * 0.1;
+                ring.rotation.x = Math.PI / 2 + 0.12;
+                group.add(ring);
+            }
+            return group;
+        }
+
+        function build3DMerinoBall() {
+            const group = new THREE.Group();
+            const woolMat = new THREE.MeshStandardMaterial({ color: 0xd9cbb8, roughness: 0.88 });
+            const accentWoolMat = new THREE.MeshStandardMaterial({ color: 0x4a6b5d, roughness: 0.85 });
+            group.add(new THREE.Mesh(new THREE.SphereGeometry(0.68, 28, 28), woolMat));
+
+            for (let i = 0; i < 14; i++) {
+                const strand = new THREE.Mesh(
+                    new THREE.TorusGeometry(0.7, 0.048, 12, 48),
+                    i % 4 === 0 ? accentWoolMat : woolMat
+                );
+                strand.rotation.set(i * 0.65, i * 0.9, i * 0.4);
+                group.add(strand);
+            }
+            return group;
+        }
+
+        // 3D Relaxed Boxy Overshirt Silhouette Model (with Drop-Shoulder & Chest Dimension Guides)
+        function build3DBoxyOvershirt() {
+            const group = new THREE.Group();
+
+            // Boxy Overshirt Silhouette Extrusion
+            const shirtShape = new THREE.Shape();
+            shirtShape.moveTo(-0.58, -0.68); // Bottom left boxy hem
+            shirtShape.lineTo(0.58, -0.68);  // Bottom right boxy hem
+            shirtShape.lineTo(0.58, 0.12);   // Wide boxy torso right
+            shirtShape.lineTo(0.95, -0.18);  // Drop-shoulder wide sleeve outer
+            shirtShape.lineTo(1.12, 0.04);   // Sleeve cuff
+            shirtShape.lineTo(0.66, 0.54);   // Relaxed drop shoulder slope
+            shirtShape.lineTo(0.22, 0.66);   // Collar right
+            shirtShape.quadraticCurveTo(0, 0.52, -0.22, 0.66); // Collar neckline
+            shirtShape.lineTo(-0.66, 0.54);  // Relaxed drop shoulder slope left
+            shirtShape.lineTo(-1.12, 0.04);  // Left sleeve cuff
+            shirtShape.lineTo(-0.95, -0.18); // Left sleeve inner
+            shirtShape.lineTo(-0.58, 0.12);  // Wide boxy torso left
+            shirtShape.closePath();
+
+            const extrudeGeo = new THREE.ExtrudeGeometry(shirtShape, {
+                depth: 0.24,
+                bevelEnabled: true,
+                bevelThickness: 0.04,
+                bevelSize: 0.03,
+                bevelSegments: 4
+            });
+            extrudeGeo.center();
+
+            const fabricColors = [0xe8e2d7, 0x26436c, 0x4a6b5d];
+            const shirtMat = new THREE.MeshStandardMaterial({
+                color: fabricColors[currentIndex] || 0xe8e2d7,
+                roughness: 0.78,
+                metalness: 0.05
+            });
+            const shirtMesh = new THREE.Mesh(extrudeGeo, shirtMat);
+            group.add(shirtMesh);
+
+            // Glowing Tailoring Dimension Guide Lines (Chest Width + Drop Shoulder)
+            const guideMat = new THREE.MeshBasicMaterial({ color: 0xc86d51 });
+            const chestBar = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.022, 0.34), guideMat);
+            chestBar.position.set(0, -0.05, 0);
+            group.add(chestBar);
+
+            const shoulderBar = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.022, 0.34), new THREE.MeshBasicMaterial({ color: 0x34d399 }));
+            shoulderBar.position.set(0, 0.44, 0);
+            group.add(shoulderBar);
+
+            // Subtle rotating proportion ring
+            const propRing = new THREE.Mesh(
+                new THREE.TorusGeometry(1.18, 0.012, 8, 64),
+                new THREE.MeshBasicMaterial({ color: 0xf7f4ef, transparent: true, opacity: 0.3 })
+            );
+            propRing.rotation.x = Math.PI / 2.2;
+            propRing.position.y = -0.68;
+            group.add(propRing);
+            dynamicParts.haloRing = propRing;
+
+            return group;
+        }
+
+        function build3DWashingMachine() {
+            const group = new THREE.Group();
+            const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf2efe9, roughness: 0.35, metalness: 0.1 });
+            group.add(new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.38, 0.98), bodyMat));
+
+            const panelMat = new THREE.MeshStandardMaterial({ color: 0x1c1c1a, roughness: 0.4 });
+            const topStrip = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.24, 1.0), panelMat);
+            topStrip.position.y = 0.57;
+            group.add(topStrip);
+
+            const dial = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.075, 0.075, 0.06, 20),
+                new THREE.MeshStandardMaterial({ color: 0xc86d51, metalness: 0.4, roughness: 0.3 })
+            );
+            dial.rotation.x = Math.PI / 2;
+            dial.position.set(0.34, 0.57, 0.51);
+            group.add(dial);
+
+            const doorBezel = new THREE.Mesh(
+                new THREE.TorusGeometry(0.39, 0.06, 16, 40),
+                new THREE.MeshStandardMaterial({ color: 0x2b2b28, metalness: 0.6, roughness: 0.25 })
+            );
+            doorBezel.position.set(0, -0.09, 0.5);
+            group.add(doorBezel);
+
+            const glass = new THREE.Mesh(
+                new THREE.CircleGeometry(0.35, 32),
+                new THREE.MeshStandardMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.35, roughness: 0.1 })
+            );
+            glass.position.set(0, -0.09, 0.49);
+            group.add(glass);
+
+            const drumGroup = new THREE.Group();
+            drumGroup.position.set(0, -0.09, 0.43);
+            const bubbleMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.2 });
+            const clothSwirlMat = new THREE.MeshStandardMaterial({ color: 0xc86d51, roughness: 0.8 });
+            drumGroup.add(new THREE.Mesh(new THREE.TorusKnotGeometry(0.13, 0.042, 32, 8), clothSwirlMat));
+
+            for (let i = 0; i < 6; i++) {
+                const angle = (i / 6) * Math.PI * 2;
+                const drop = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 12), bubbleMat);
+                drop.position.set(Math.cos(angle) * 0.2, Math.sin(angle) * 0.2, 0.02);
+                drumGroup.add(drop);
+            }
+
+            group.add(drumGroup);
+            dynamicParts.washDrum = drumGroup;
+            return group;
+        }
+
+        function build3DWaterDroplet() {
+            const group = new THREE.Group();
+            const points = [];
+            for (let i = 0; i <= 20; i++) {
+                const t = i / 20;
+                const y = (t - 0.45) * 1.5;
+                const r = Math.sin(t * Math.PI) * (1 - t * 0.55) * 0.68;
+                points.push(new THREE.Vector2(Math.max(0.001, r), y));
+            }
+            const droplet = new THREE.Mesh(
+                new THREE.LatheGeometry(points, 32),
+                new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.15, metalness: 0.15, transparent: true, opacity: 0.88 })
+            );
+            group.add(droplet);
+
+            const ring = new THREE.Mesh(
+                new THREE.TorusGeometry(0.84, 0.025, 12, 48),
+                new THREE.MeshStandardMaterial({ color: 0xf7f4ef, roughness: 0.3 })
+            );
+            ring.rotation.x = Math.PI / 2.4;
+            group.add(ring);
+            dynamicParts.haloRing = ring;
+            return group;
+        }
+
+        function build3DDryingRack() {
+            const group = new THREE.Group();
+            const woodMat = new THREE.MeshStandardMaterial({ color: 0xc9a679, roughness: 0.65 });
+            const leftRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 1.25), woodMat);
+            leftRail.position.set(-0.62, 0, 0);
+            group.add(leftRail);
+
+            const rightRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 1.25), woodMat);
+            rightRail.position.set(0.62, 0, 0);
+            group.add(rightRail);
+
+            for (let z = -0.5; z <= 0.5; z += 0.2) {
+                const slat = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.24, 12), woodMat);
+                slat.rotation.z = Math.PI / 2;
+                slat.position.set(0, 0, z);
+                group.add(slat);
+            }
+
+            const foldedCloth = new THREE.Mesh(
+                new THREE.BoxGeometry(0.9, 0.12, 0.78),
+                new THREE.MeshStandardMaterial({ color: 0x4a6b5d, roughness: 0.85 })
+            );
+            foldedCloth.position.y = 0.09;
+            group.add(foldedCloth);
+            group.rotation.x = 0.45;
+            return group;
+        }
+
+        function build3DSteamIron() {
+            const group = new THREE.Group();
+            const plateShape = new THREE.Shape();
+            plateShape.moveTo(-0.42, -0.48);
+            plateShape.lineTo(0.42, -0.48);
+            plateShape.quadraticCurveTo(0.46, 0.1, 0, 0.72);
+            plateShape.quadraticCurveTo(-0.46, 0.1, -0.42, -0.48);
+
+            const soleplate = new THREE.Mesh(
+                new THREE.ExtrudeGeometry(plateShape, { depth: 0.08, bevelEnabled: true, bevelSize: 0.02, bevelThickness: 0.02 }),
+                new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.8, roughness: 0.2 })
+            );
+            soleplate.rotation.x = Math.PI / 2;
+            group.add(soleplate);
+
+            const body = new THREE.Mesh(
+                new THREE.ConeGeometry(0.4, 1.0, 24),
+                new THREE.MeshStandardMaterial({ color: 0xc86d51, roughness: 0.35 })
+            );
+            body.rotation.x = Math.PI / 2;
+            body.position.set(0, 0.16, 0.05);
+            group.add(body);
+
+            const handle = new THREE.Mesh(
+                new THREE.TorusGeometry(0.3, 0.052, 12, 24, Math.PI),
+                new THREE.MeshStandardMaterial({ color: 0x1c1c1a, roughness: 0.5 })
+            );
+            handle.rotation.y = Math.PI / 2;
+            handle.position.set(0, 0.32, -0.08);
+            group.add(handle);
+            return group;
+        }
+
+        function build3DEcoGlobe() {
+            const group = new THREE.Group();
+            group.add(new THREE.Mesh(
+                new THREE.SphereGeometry(0.74, 32, 32),
+                new THREE.MeshStandardMaterial({ color: 0x1e3f3b, roughness: 0.45, metalness: 0.15 })
+            ));
+            group.add(new THREE.Mesh(
+                new THREE.SphereGeometry(0.76, 16, 12),
+                new THREE.MeshBasicMaterial({ color: 0x6ee7b7, wireframe: true, transparent: true, opacity: 0.22 })
+            ));
+
+            const pinMat = new THREE.MeshStandardMaterial({ color: 0xc86d51, emissive: 0xc86d51, emissiveIntensity: 0.7 });
+            [[0.45, 0.35, 0.52], [0.32, 0.52, 0.48], [-0.38, 0.45, 0.51]].forEach(([x, y, z]) => {
+                const pin = new THREE.Mesh(new THREE.SphereGeometry(0.07, 12, 12), pinMat);
+                pin.position.set(x, y, z);
+                group.add(pin);
+            });
+
+            const ecoRing = new THREE.Mesh(
+                new THREE.TorusGeometry(0.98, 0.018, 10, 64),
+                new THREE.MeshStandardMaterial({ color: 0xf7f4ef, roughness: 0.3 })
+            );
+            ecoRing.rotation.set(Math.PI / 2.6, 0.25, 0);
+            group.add(ecoRing);
+            dynamicParts.haloRing = ecoRing;
+            return group;
+        }
+
+        function animate3DLoop() {
+            requestAnimationFrame(animate3DLoop);
+            if (!renderer || !scene || !camera || !animClock || threeCanvasWrapper.classList.contains('hidden')) return;
+
+            const dt = animClock.getDelta();
+            const elapsed = animClock.getElapsedTime();
+
+            if (activeModelGroup) {
+                activeModelGroup.scale.lerp(new THREE.Vector3(targetScale, targetScale, targetScale), 0.12);
+                trackedAnchorNDC.x += (targetAnchorNDC.x - trackedAnchorNDC.x) * 0.16;
+                trackedAnchorNDC.y += (targetAnchorNDC.y - trackedAnchorNDC.y) * 0.16;
+                arRootGroup.position.x = trackedAnchorNDC.x;
+                arRootGroup.position.y = trackedAnchorNDC.y;
+
+                activeModelGroup.position.y = Math.sin(elapsed * 2.2) * 0.05;
+                if (!isDragging) {
+                    userRotation.y += dt * 0.45;
+                }
+                activeModelGroup.rotation.y += (userRotation.y - activeModelGroup.rotation.y) * 0.15;
+                activeModelGroup.rotation.x += (userRotation.x - activeModelGroup.rotation.x) * 0.15;
+            }
+
+            if (dynamicParts.washDrum) dynamicParts.washDrum.rotation.z -= dt * 3.8;
+            if (dynamicParts.leaves) dynamicParts.leaves.rotation.z = Math.sin(elapsed * 2.5) * 0.06;
+            if (dynamicParts.haloRing) dynamicParts.haloRing.rotation.z += dt * 0.6;
+
+            renderer.render(scene, camera);
+        }
+
+        /**
+         * ============================================================================
+         * 6. REAL-TIME COMPUTER VISION (jsQR) MARKER TRACKING LOOP
+         * ============================================================================
+         */
+        function toggleAutoTrack() {
+            autoTrackEnabled = !autoTrackEnabled;
+            const btn = document.getElementById('autoTrackToggleBtn');
+            const dot = document.getElementById('autoTrackDot');
+            const label = document.getElementById('autoTrackLabel');
+
+            if (autoTrackEnabled) {
+                btn.className = 'pointer-events-auto mt-3 hud-surface px-3.5 py-1.5 rounded-full flex items-center gap-2 text-[10px] font-mono tracking-wider text-emerald-300';
+                dot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse';
+                label.textContent = 'AUTO-TRACK: SEARCHING';
+            } else {
+                btn.className = 'pointer-events-auto mt-3 hud-surface px-3.5 py-1.5 rounded-full flex items-center gap-2 text-[10px] font-mono tracking-wider text-white/50';
+                dot.className = 'w-1.5 h-1.5 rounded-full bg-neutral-500';
+                label.textContent = 'AUTO-TRACK: PAUSED';
+                clearCVOverlay();
+            }
+        }
+
+        function clearCVOverlay() {
+            if (cvOverlayCanvas.width && cvOverlayCanvas.height) {
+                cvOverlayCtx.clearRect(0, 0, cvOverlayCanvas.width, cvOverlayCanvas.height);
+            }
+        }
+
+        function mapVideoPointToDisplay(pt, videoW, videoH, dispW, dispH) {
+            const videoAspect = videoW / videoH;
+            const dispAspect = dispW / dispH;
+            let scale, offsetX = 0, offsetY = 0;
+
+            if (videoAspect > dispAspect) {
+                scale = dispH / videoH;
+                offsetX = (dispW - videoW * scale) / 2;
+            } else {
+                scale = dispW / videoW;
+                offsetY = (dispH - videoH * scale) / 2;
+            }
+            return { x: pt.x * scale + offsetX, y: pt.y * scale + offsetY };
+        }
+
+        function drawTrackingPolygon(loc, dispW, dispH, videoW, videoH, skuLabel) {
+            clearCVOverlay();
+            const c1 = mapVideoPointToDisplay(loc.topLeftCorner, videoW, videoH, dispW, dispH);
+            const c2 = mapVideoPointToDisplay(loc.topRightCorner, videoW, videoH, dispW, dispH);
+            const c3 = mapVideoPointToDisplay(loc.bottomRightCorner, videoW, videoH, dispW, dispH);
+            const c4 = mapVideoPointToDisplay(loc.bottomLeftCorner, videoW, videoH, dispW, dispH);
+
+            cvOverlayCtx.beginPath();
+            cvOverlayCtx.moveTo(c1.x, c1.y);
+            cvOverlayCtx.lineTo(c2.x, c2.y);
+            cvOverlayCtx.lineTo(c3.x, c3.y);
+            cvOverlayCtx.lineTo(c4.x, c4.y);
+            cvOverlayCtx.closePath();
+            cvOverlayCtx.fillStyle = 'rgba(16, 185, 129, 0.16)';
+            cvOverlayCtx.fill();
+
+            cvOverlayCtx.lineWidth = 3.5;
+            cvOverlayCtx.strokeStyle = '#34d399';
+            cvOverlayCtx.shadowColor = '#10b981';
+            cvOverlayCtx.shadowBlur = 12;
+            cvOverlayCtx.stroke();
+            cvOverlayCtx.shadowBlur = 0;
+
+            [c1, c2, c3, c4].forEach(pt => {
+                cvOverlayCtx.beginPath();
+                cvOverlayCtx.arc(pt.x, pt.y, 5, 0, Math.PI * 2);
+                cvOverlayCtx.fillStyle = '#f7f4ef';
+                cvOverlayCtx.fill();
+            });
+
+            const centerX = (c1.x + c2.x + c3.x + c4.x) / 4;
+            const bottomY = Math.max(c3.y, c4.y) + 18;
+            cvOverlayCtx.font = 'bold 11px "JetBrains Mono", monospace';
+            const badgeText = `LOCKED ${skuLabel}`;
+            const textW = cvOverlayCtx.measureText(badgeText).width + 16;
+
+            cvOverlayCtx.fillStyle = 'rgba(18, 18, 17, 0.85)';
+            cvOverlayCtx.beginPath();
+            if (cvOverlayCtx.roundRect) {
+                cvOverlayCtx.roundRect(centerX - textW / 2, bottomY - 12, textW, 20, 8);
+            } else {
+                cvOverlayCtx.rect(centerX - textW / 2, bottomY - 12, textW, 20);
+            }
+            cvOverlayCtx.fill();
+
+            cvOverlayCtx.fillStyle = '#34d399';
+            cvOverlayCtx.textAlign = 'center';
+            cvOverlayCtx.fillText(badgeText, centerX, bottomY + 2);
+
+            const centerY = (c1.y + c2.y + c3.y + c4.y) / 4;
+            const normX = ((centerX / dispW) - 0.5) * 1.9;
+            const normY = Math.max(-0.25, Math.min(0.65, (0.5 - (centerY / dispH)) * 2.0 + 0.4));
+            targetAnchorNDC = { x: normX, y: normY };
+        }
+
+        function startCVTrackingLoop() {
+            stopCVTrackingLoop();
+            cvOverlayCanvas.classList.remove('hidden');
+
+            const processFrame = () => {
+                if (currentMode !== 'camera' || !mediaStream) return;
+
+                const container = document.getElementById('appShell');
+                const dispW = container.clientWidth;
+                const dispH = container.clientHeight;
+                if (cvOverlayCanvas.width !== dispW || cvOverlayCanvas.height !== dispH) {
+                    cvOverlayCanvas.width = dispW;
+                    cvOverlayCanvas.height = dispH;
+                }
+
+                if (autoTrackEnabled && cameraFeed.readyState === cameraFeed.HAVE_ENOUGH_DATA && typeof jsQR === 'function') {
+                    const targetW = 480;
+                    const scale = targetW / (cameraFeed.videoWidth || 640);
+                    const targetH = Math.floor((cameraFeed.videoHeight || 480) * scale);
+
+                    if (cvCanvas.width !== targetW || cvCanvas.height !== targetH) {
+                        cvCanvas.width = targetW;
+                        cvCanvas.height = targetH;
+                    }
+
+                    cvCtx.drawImage(cameraFeed, 0, 0, targetW, targetH);
+                    const imgData = cvCtx.getImageData(0, 0, targetW, targetH);
+                    const code = jsQR(imgData.data, targetW, targetH, { inversionAttempts: 'attemptBoth' });
+
+                    if (code && code.data) {
+                        lastDetectedTime = performance.now();
+                        const payload = code.data.trim().toUpperCase();
+
+                        let matchedIdx = GARMENTS.findIndex(g =>
+                            payload.includes(g.sku.replace('#', '')) || payload === g.qrPayload
+                        );
+                        if (matchedIdx === -1) matchedIdx = 0;
+
+                        const matchedGarment = GARMENTS[matchedIdx];
+                        drawTrackingPolygon(code.location, dispW, dispH, targetW, targetH, matchedGarment.sku);
+
+                        document.getElementById('autoTrackLabel').textContent = `TAG LOCKED: ${matchedGarment.sku}`;
+                        document.getElementById('deckTraceBadge').textContent = `● LIVE TRACKING ${matchedGarment.sku}`;
+
+                        if (!isLocked) {
+                            currentIndex = matchedIdx;
+                            renderGarmentSelector();
+                            updateHangTagPreview();
+                            triggerScanLock();
+                        } else if (currentIndex !== matchedIdx) {
+                            currentIndex = matchedIdx;
+                            renderGarmentSelector();
+                            updateHangTagPreview();
+                            updateLockedARState();
+                            if (navigator.vibrate) navigator.vibrate(35);
+                        }
+                    } else if (performance.now() - lastDetectedTime > 650) {
+                        clearCVOverlay();
+                        targetAnchorNDC = { x: 0, y: 0.18 };
+                        document.getElementById('autoTrackLabel').textContent = 'AUTO-TRACK TAG: ON • SEARCHING...';
+                        document.getElementById('deckTraceBadge').textContent = '● 3D AR ANCHORED';
+                    }
+                }
+
+                cvRafId = requestAnimationFrame(processFrame);
+            };
+
+            cvRafId = requestAnimationFrame(processFrame);
+        }
+
+        function stopCVTrackingLoop() {
+            if (cvRafId) {
+                cancelAnimationFrame(cvRafId);
+                cvRafId = null;
+            }
+            clearCVOverlay();
+            cvOverlayCanvas.classList.add('hidden');
+            targetAnchorNDC = { x: 0, y: 0.18 };
+        }
+
+        /**
+         * ============================================================================
+         * 7. UI CONTROLLERS & AR INTERACTION FLOW
+         * ============================================================================
+         */
+        function bootstrapApp() {
+            renderGarmentSelector();
+            updateHangTagPreview();
+            initThreeJS();
+            animate3DLoop();
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', bootstrapApp);
+        } else {
+            bootstrapApp();
+        }
+
+        window.addEventListener('beforeunload', () => {
+            stopCVTrackingLoop();
+            stopCameraStream();
+        });
+
+        async function setScannerMode(mode) {
+            playUIPopSound('pop');
+            currentMode = mode;
+            const btnDemo = document.getElementById('btnDemoMode');
+            const btnCam = document.getElementById('btnLiveCam');
+            const autoBtn = document.getElementById('autoTrackToggleBtn');
+
+            if (mode === 'demo') {
+                btnDemo.className = 'px-2.5 py-1 rounded-full btn-accent-active transition-all';
+                btnCam.className = 'px-2.5 py-1 rounded-full hud-muted hover:opacity-100 transition-all';
+                stopCVTrackingLoop();
+                stopCameraStream();
+                cameraFeed.classList.add('hidden');
+                autoBtn.classList.add('hidden');
+                demoRackLayer.classList.remove('hidden');
+                document.getElementById('scanPromptText').textContent = 'Align clothing tag inside frame';
+            } else {
+                btnCam.className = 'px-2.5 py-1 rounded-full btn-accent-active transition-all';
+                btnDemo.className = 'px-2.5 py-1 rounded-full hud-muted hover:opacity-100 transition-all';
+                await startCameraStream();
+            }
+        }
+
+        async function startCameraStream() {
+            try {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error('Camera requires HTTPS or device camera permission');
+                }
+                showToast('Activating rear AR camera & CV tracker...');
+                mediaStream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+                    audio: false
+                });
+                cameraFeed.srcObject = mediaStream;
+                await cameraFeed.play();
+                cameraFeed.classList.remove('hidden');
+                demoRackLayer.classList.add('hidden');
+                document.getElementById('autoTrackToggleBtn').classList.remove('hidden');
+                document.getElementById('scanPromptText').textContent = 'Point camera at QR tag (or tap Scan below)';
+                hideToast();
+                startCVTrackingLoop();
+            } catch (err) {
+                showToast('Camera unavailable (needs HTTPS) — using Studio Demo Mode.');
+                setScannerMode('demo');
+            }
+        }
+
+        function stopCameraStream() {
+            if (mediaStream) {
+                mediaStream.getTracks().forEach(t => t.stop());
+                mediaStream = null;
+            }
+        }
+
+        function renderGarmentSelector() {
+            const row = document.getElementById('garmentSelectorRow');
+            const counter = document.getElementById('garmentCounter');
+            if (!row) return;
+            row.innerHTML = GARMENTS.map((item, idx) => {
+                const selected = idx === currentIndex;
+                return `
+                    <button type="button" data-action="select-garment" data-index="${idx}"
+                        class="py-2 px-2 rounded-xl text-left transition-all border active:scale-95 ${
+                            selected
+                                ? 'bg-ivory text-charcoal border-ivory shadow-sm'
+                                : 'bg-white/5 text-ivory/75 border-white/10 hover:bg-white/10'
+                        }">
+                        <span class="block font-mono text-[9px] uppercase pointer-events-none ${selected ? 'text-terracotta font-bold' : 'text-ivory/50'}">${item.sku}</span>
+                        <span class="block text-[11px] font-semibold truncate mt-0.5 pointer-events-none">${item.shortName}</span>
+                    </button>
+                `;
+            }).join('');
+            if (counter) {
+                counter.textContent = `0${currentIndex + 1} / 0${GARMENTS.length}`;
+            }
+        }
+
+        function selectGarment(idx) {
+            if (idx < 0 || idx >= GARMENTS.length) return;
+            currentIndex = idx;
+            renderGarmentSelector();
+            updateHangTagPreview();
+            if (isLocked) {
+                updateLockedARState();
+            }
+        }
+
+        function updateHangTagPreview() {
+            const g = GARMENTS[currentIndex];
+            const skuEl = document.getElementById('tagSkuBadge');
+            const titleEl = document.getElementById('tagTitlePreview');
+            const subEl = document.getElementById('tagSubtitlePreview');
+            if (skuEl) skuEl.textContent = g.sku;
+            if (titleEl) titleEl.textContent = g.title;
+            if (subEl) subEl.textContent = g.tagSpec;
+        }
+
+        function triggerScanLock() {
+            isLocked = true;
+            playUIPopSound('scan');
+            if (navigator.vibrate) navigator.vibrate(40);
+
+            scannerReticleOverlay.classList.add('hidden');
+            scannerControls.classList.add('hidden');
+            threeCanvasWrapper.classList.remove('hidden');
+            arBottomDeck.classList.remove('hidden');
+
+            if (currentMode === 'demo') {
+                demoRackLayer.style.opacity = '0.28';
+            }
+
+            onWindowResize();
+            updateLockedARState();
+            speakCurrentARView();
+        }
+        window.triggerScanLock = triggerScanLock;
+
+        function resetScanner() {
+            playUIPopSound('pop');
+            if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+            isLocked = false;
+            threeCanvasWrapper.classList.add('hidden');
+            arBottomDeck.classList.add('hidden');
+            scannerReticleOverlay.classList.remove('hidden');
+            scannerControls.classList.remove('hidden');
+
+            if (currentMode === 'demo') {
+                demoRackLayer.style.opacity = '1';
+            }
+        }
+
+        function switchARTab(tab) {
+            playUIPopSound('pop');
+            activeTab = tab;
+            ['fabric', 'care', 'fit', 'origin'].forEach(t => {
+                const btn = document.getElementById(`arTab-${t}`);
+                if (!btn) return;
+                if (t === tab) {
+                    btn.className = 'py-1.5 rounded-full btn-accent-active transition-all text-center';
+                } else {
+                    btn.className = 'py-1.5 rounded-full hud-muted hover:opacity-100 transition-all text-center';
+                }
+            });
+            updateLockedARState();
+            speakCurrentARView();
+        }
+
+        function selectWashObject(washType) {
+            playUIPopSound('pop');
+            activeWashObj = washType;
+            ['machine', 'droplet', 'rack', 'iron'].forEach(w => {
+                const btn = document.getElementById(`careObj-${w}`);
+                if (!btn) return;
+                if (w === washType) {
+                    btn.className = 'care-obj-btn py-1.5 px-2 rounded-full btn-accent-active transition text-center';
+                } else {
+                    btn.className = 'care-obj-btn py-1.5 px-2 rounded-full hud-muted hover:opacity-100 transition text-center';
+                }
+            });
+            updateLockedARState();
+            speakCurrentARView();
+        }
+
+        function updateLockedARState() {
+            const g = GARMENTS[currentIndex];
+            document.getElementById('deckSkuBadge').textContent = g.sku;
+            document.getElementById('deckTitle').textContent = g.title;
+
+            const washSubDock = document.getElementById('washCareSubDock');
+            const washHUD = document.getElementById('washCareVisualHUD');
+            const fitHUD = document.getElementById('fitVisualHUD');
+            const kickerEl = document.getElementById('calloutKicker');
+            const headlineEl = document.getElementById('calloutHeadline');
+            const subtextEl = document.getElementById('calloutSubtext');
+            const detailStrip = document.getElementById('deckDetailStrip');
+
+            washSubDock.classList.add('hidden');
+            washHUD.classList.add('hidden');
+            fitHUD.classList.add('hidden');
+
+            if (activeTab === 'fabric') {
+                kickerEl.textContent = g.fabric3D.kicker;
+                headlineEl.textContent = g.fabric3D.headline;
+                subtextEl.textContent = g.fabric3D.subtext;
+                detailStrip.innerHTML = `<span class="hud-text font-medium">${g.fabric3D.stripLeft}</span><span class="font-mono text-[10px] text-terracotta font-bold shrink-0">${g.fabric3D.stripRight}</span>`;
+
+                if (g.fabric3D.type === 'cotton') spawn3DModel(build3DCottonPlant);
+                else if (g.fabric3D.type === 'denim') spawn3DModel(build3DDenimSpool);
+                else spawn3DModel(build3DMerinoBall);
+
+            } else if (activeTab === 'care') {
+                washSubDock.classList.remove('hidden');
+                washHUD.classList.remove('hidden');
+
+                const care = WASH_CARE_OBJECTS[activeWashObj] || WASH_CARE_OBJECTS.machine;
+                kickerEl.textContent = care.kicker;
+                headlineEl.textContent = care.headline;
+                subtextEl.textContent = care.subtext;
+
+                document.getElementById('hudTempTag').textContent = care.tempTag;
+                document.getElementById('hudTempBig').textContent = care.tempBig;
+                document.getElementById('hudTempSub').textContent = care.tempSub;
+
+                detailStrip.innerHTML = `<span class="hud-text font-medium">${care.stripLeft}</span><span class="font-mono text-[10px] text-sky-500 font-bold shrink-0">${care.stripRight}</span>`;
+
+                if (activeWashObj === 'machine') spawn3DModel(build3DWashingMachine);
+                else if (activeWashObj === 'droplet') spawn3DModel(build3DWaterDroplet);
+                else if (activeWashObj === 'rack') spawn3DModel(build3DDryingRack);
+                else spawn3DModel(build3DSteamIron);
+
+            } else if (activeTab === 'fit') {
+                fitHUD.classList.remove('hidden');
+                kickerEl.textContent = g.fit3D.kicker;
+                headlineEl.textContent = g.fit3D.headline;
+                subtextEl.textContent = g.fit3D.subtext;
+
+                document.getElementById('hudFitName').textContent = g.fit3D.fitName;
+                document.getElementById('hudFitShoulder').textContent = g.fit3D.shoulder;
+                document.getElementById('hudFitChest').textContent = g.fit3D.chest;
+                document.getElementById('hudFitHem').textContent = g.fit3D.hem;
+                document.getElementById('hudModelSpec').textContent = g.fit3D.modelSpec;
+                document.getElementById('hudShrinkSpec').textContent = g.fit3D.shrinkSpec;
+
+                detailStrip.innerHTML = `<span class="hud-text font-medium">${g.fit3D.stripLeft}</span><span class="font-mono text-[10px] text-terracotta font-bold shrink-0">${g.fit3D.stripRight}</span>`;
+
+                spawn3DModel(build3DBoxyOvershirt);
+
+            } else if (activeTab === 'origin') {
+                kickerEl.textContent = g.origin3D.kicker;
+                headlineEl.textContent = g.origin3D.headline;
+                subtextEl.textContent = g.origin3D.subtext;
+                detailStrip.innerHTML = `<span class="hud-text font-medium">${g.origin3D.stripLeft}</span><span class="font-mono text-[10px] text-sage font-bold shrink-0">${g.origin3D.stripRight}</span>`;
+
+                spawn3DModel(build3DEcoGlobe);
+            }
+        }
+
+        function openPrintTagModal() {
+            const modal = document.getElementById('printTagModal');
+            const grid = document.getElementById('printableTagGrid');
+            modal.classList.remove('hidden');
+
+            grid.innerHTML = GARMENTS.map((g, idx) => `
+                <div class="rounded-2xl bg-paper text-ink p-3.5 flex items-center justify-between gap-3">
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-2 mb-1">
+                            <span class="font-semibold text-xs tracking-widest uppercase">ATELIER</span>
+                            <span class="font-mono text-[10px] text-neutral-500">${g.sku}</span>
+                        </div>
+                        <p class="font-semibold text-xs tracking-tight">${g.title}</p>
+                        <p class="font-mono text-[10px] text-neutral-500 mt-0.5">${g.tagSpec}</p>
+                        <button type="button" data-action="download-tag" data-index="${idx}" class="no-print mt-2.5 px-3 py-1 rounded-full bg-ink text-paper font-mono text-[10px] uppercase tracking-wider hover:bg-neutral-800">
+                            Download PNG
+                        </button>
+                    </div>
+                    <div class="p-1.5 bg-white rounded-xl border border-neutral-200 shrink-0">
+                        <div id="qrTarget-${idx}" class="w-[96px] h-[96px] flex items-center justify-center"></div>
+                    </div>
+                </div>
+            `).join('');
+
+            if (typeof QRCode !== 'undefined') {
+                GARMENTS.forEach((g, idx) => {
+                    const target = document.getElementById(`qrTarget-${idx}`);
+                    if (target) {
+                        target.innerHTML = '';
+                        new QRCode(target, {
+                            text: g.qrPayload,
+                            width: 96,
+                            height: 96,
+                            colorDark: '#0F0F0F',
+                            colorLight: '#ffffff',
+                            correctLevel: QRCode.CorrectLevel.H
+                        });
+                    }
+                });
+            }
+        }
+
+        function closePrintTagModal() {
+            document.getElementById('printTagModal').classList.add('hidden');
+        }
+
+        function downloadTagPNG(idx) {
+            const g = GARMENTS[idx];
+            const qrCanvas = document.querySelector(`#qrTarget-${idx} canvas`);
+            const qrImg = document.querySelector(`#qrTarget-${idx} img`);
+
+            const outCanvas = document.createElement('canvas');
+            outCanvas.width = 420;
+            outCanvas.height = 560;
+            const ctx = outCanvas.getContext('2d');
+
+            ctx.fillStyle = '#F7F4EF';
+            ctx.fillRect(0, 0, 420, 560);
+
+            ctx.strokeStyle = '#121211';
+            ctx.lineWidth = 6;
+            ctx.strokeRect(18, 18, 384, 524);
+
+            ctx.fillStyle = '#121211';
+            ctx.font = 'bold 26px Georgia, serif';
+            ctx.fillText('ATELIER // AR', 42, 68);
+
+            ctx.font = 'bold 18px monospace';
+            ctx.fillStyle = '#C86D51';
+            ctx.fillText(g.sku, 295, 68);
+
+            ctx.fillStyle = '#121211';
+            ctx.font = 'bold 20px sans-serif';
+            ctx.fillText(g.title.toUpperCase(), 42, 114);
+
+            ctx.fillStyle = '#525252';
+            ctx.font = '15px sans-serif';
+            ctx.fillText(g.tagSpec, 42, 142);
+
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(85, 175, 250, 250);
+
+            if (qrCanvas) {
+                ctx.drawImage(qrCanvas, 100, 190, 220, 220);
+            } else if (qrImg && qrImg.complete) {
+                ctx.drawImage(qrImg, 100, 190, 220, 220);
+            }
+
+            ctx.fillStyle = '#121211';
+            ctx.font = 'bold 15px monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('SCAN WITH ATELIER AR CAMERA', 210, 475);
+            ctx.font = '13px monospace';
+            ctx.fillStyle = '#C86D51';
+            ctx.fillText(g.qrPayload, 210, 502);
+
+            const link = document.createElement('a');
+            link.download = `ATELIER-AR-TAG-${g.sku.replace('#', '')}.png`;
+            link.href = outCanvas.toDataURL('image/png');
+            link.click();
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById('statusToast');
+            const msgEl = document.getElementById('statusToastMsg');
+            if (!toast || !msgEl) return;
+            msgEl.textContent = msg;
+            toast.classList.remove('hidden');
+        }
+
+        function hideToast() {
+            const toast = document.getElementById('statusToast');
+            if (toast) toast.classList.add('hidden');
+        }
+    </script>
+</body>
+</html>
